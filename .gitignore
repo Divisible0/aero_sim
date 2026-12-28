@@ -1,0 +1,6 @@
+.vscode/
+build/
+dependencies/
+math/
+assets/images/opengl-pipeline.svg
+.DS_Store

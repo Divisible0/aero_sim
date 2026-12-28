@@ -1,0 +1,25 @@
+#version 330 core
+// --- This was made by Claude ---
+
+in vec3 pos;
+in float speed;
+in float time;
+
+out vec4 screenColor;
+uniform vec3 colormap[32];
+uniform int colormapSize;
+uniform float maxSpeed;
+uniform float currentTime;
+uniform float fadeTime;
+uniform float opacity;
+uniform vec3 visibleMin;
+uniform vec3 visibleMax;
+
+void main() {
+    if (any(lessThan(pos, visibleMin)) || any(greaterThan(pos, visibleMax))) discard;
+
+    float value = clamp(speed / maxSpeed, 0.0, 1.0) * float(colormapSize - 1);
+    int i = min(int(value), colormapSize - 2);
+    float fade = clamp(1.0 - (currentTime - time) / fadeTime, 0.0, 1.0);
+    screenColor = vec4(mix(colormap[i], colormap[i + 1], value - float(i)), opacity * fade);
+}
