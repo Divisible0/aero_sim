@@ -28,6 +28,7 @@ add_executable(
     src/engine/cubetree.cpp
     src/engine/airgrid.cpp
     src/engine/cellshape.cpp
+    src/engine/parallel.cpp
     src/engine/pressure.cpp
     src/engine/airflow.cpp
     src/engine/object.cpp

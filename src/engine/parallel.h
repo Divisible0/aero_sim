@@ -3,8 +3,36 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
 #include <thread>
 #include <vector>
+
+// Threads that stay alive, so that a loop doesn't have to start its own
+struct ThreadPool {
+    ThreadPool();
+    ~ThreadPool();
+
+    // Runs the task in this thread and in up to this many helpers, returns when all of them are done. While the helpers
+    // are busy, for another thread or for a loop around this one, the caller does it alone.
+    void run(int helpers, const std::function<void()>& task) noexcept;
+
+private:
+    std::vector<std::thread> threads;
+    std::mutex mutex; // for work, wanted and isStopping
+    std::condition_variable wake;
+    std::atomic<int> job{0}; // counts up with every new work
+    std::atomic<int> unfinished{0}; // helpers
+    std::atomic<bool> isBusy{false};
+    const std::function<void()>* work = nullptr;
+    int wanted = 0; // helpers
+    bool isStopping = false;
+
+    void help(int number);
+};
+
+ThreadPool& threadPool(); // the one that all loops share
 
 // Calls work(i) for every number below count, shared between the cores, which take a block at once
 template <typename Work>
@@ -17,10 +45,7 @@ void forEach(int count, const Work& work, int block = 2048) {
         }
     };
     int helpers = std::min(int(std::thread::hardware_concurrency()), count / block) - 1;
-    std::vector<std::thread> threads;
-    for (int i = 0; i < helpers; i++) threads.emplace_back(takeBlocks);
-    takeBlocks();
-    for (std::thread& thread : threads) thread.join();
+    threadPool().run(helpers, std::cref(takeBlocks));
 }
 
 // The sums of the blocks are added in the same order every time, so the result doesn't depend on the number of cores
