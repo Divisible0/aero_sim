@@ -1,7 +1,6 @@
 /* --- This was made by Claude --- */
 
 #include "engine/airflow.h"
-#include <cassert>
 #include <cmath>
 #include "engine/parallel.h"
 

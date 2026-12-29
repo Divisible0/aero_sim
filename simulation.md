@@ -71,7 +71,7 @@ The surface of the model has to be closed. Its colors come from the `.mtl` file.
 | `acceleration` | Additional acceleration of the particles, in m/s² | `(0, 0, 0)` |
 | `pull` | How quickly particles follow the air, per second | `1` |
 
-How the air flows around the model is calculated from `velocity`. This takes more time than a computer has for a live picture, so the simulation runs in slow motion. Fast air and small models take the longest.
+How the air flows around the model is calculated from `velocity`. This takes more time than a computer has for a live picture, so the simulation runs in slow motion. Fast air and small models take the longest. A model that turns takes much longer too, because the cells of the air are made again in every step.
 
 After a collision, a particle takes about `speed / pull` meters to follow the air again. One sixth of the model length works well: for the 15 m long F-16 at 30 m/s, that is `30 / 2.5 = 12`. With a much smaller value, particles bounce off and fly away in straight lines.
 

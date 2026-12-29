@@ -4,7 +4,6 @@
 
 #include "engine/airgrid.h"
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <tuple>
 
