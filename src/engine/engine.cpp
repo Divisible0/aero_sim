@@ -23,8 +23,18 @@ static std::unique_ptr<Object> createModel(const ModelSettings& settings) {
     return model;
 }
 
-Engine::Engine() {
+// For see-through things: they are mixed with what is behind them and don't hide it
+static void setBlending(bool on) {
+    if (on) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
+    else glDisable(GL_BLEND);
+    glDepthMask(on ? GL_FALSE : GL_TRUE);
+}
 
+// Starts GLFW and GLEW, without them there is nothing to show
+static GLFWwindow* openWindow(int width, int height) {
     if (!glfwInit()) {
         std::cout << "GLFW didn't start" << std::endl;
         exit(EXIT_FAILURE);
@@ -35,7 +45,7 @@ Engine::Engine() {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 
-    window = glfwCreateWindow(WIDTH, HEIGHT, "Viewport", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(width, height, "Viewport", NULL, NULL);
 
     if (!window) {
         std::cout << "Window Failed" << std::endl;
@@ -52,6 +62,11 @@ Engine::Engine() {
         std::cout << "GLEW didn't start: " << glewGetErrorString(glewStatus) << std::endl;
         exit(EXIT_FAILURE);
     }
+    return window;
+}
+
+Engine::Engine() {
+    window = openWindow(WIDTH, HEIGHT);
 
     glfwSetWindowUserPointer(window, this);
     glfwSetScrollCallback(window, [](GLFWwindow* w, double, double scroll) {
@@ -61,6 +76,11 @@ Engine::Engine() {
     glEnable(GL_DEPTH_TEST);
     glClearColor(0.247f, 0.247f, 0.247f, 1.0f);
 
+    loadShaders();
+    grid = std::make_unique<Grid>();
+}
+
+void Engine::loadShaders() {
     shader = make_shader(
         ROOT_DIR "shaders/vertex.txt",
         ROOT_DIR "shaders/fragment.txt"
@@ -80,9 +100,6 @@ Engine::Engine() {
         ROOT_DIR "shaders/trail_vertex.txt",
         ROOT_DIR "shaders/trail_fragment.txt"
     );
-
-    grid = std::make_unique<Grid>();
-
 }
 
 Engine::~Engine() {
@@ -210,12 +227,9 @@ void Engine::drawGrid() {
     glUniform3fv(glGetUniformLocation(gridShader, "cameraPos"), 1, glm::value_ptr(cameraPos));
     grid->setPosition(cameraPos.x, 0.0f, cameraPos.z);
 
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
+    setBlending(true);
     grid->draw(gridShader);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
+    setBlending(false);
 }
 
 void Engine::drawParticles() {
@@ -231,19 +245,18 @@ void Engine::drawTrails() {
     updateProjection(trailShader);
     glUniform3fv(glGetUniformLocation(trailShader, "colormap"), colormapSize, glm::value_ptr(colormap[0]));
     glUniform1i(glGetUniformLocation(trailShader, "colormapSize"), colormapSize);
-    glUniform1f(glGetUniformLocation(trailShader, "maxSpeed"), 2.0f * glm::length(particles->streamVelocity));
+    glUniform1f(glGetUniformLocation(trailShader, "undisturbedSpeed"), glm::length(particles->streamVelocity));
+    glUniform1f(glGetUniformLocation(trailShader, "slowRange"), slowRange);
+    glUniform1f(glGetUniformLocation(trailShader, "fastRange"), fastRange);
     glUniform1f(glGetUniformLocation(trailShader, "currentTime"), trails->time);
     glUniform1f(glGetUniformLocation(trailShader, "fadeTime"), std::min(trailFade, particles->lifetime));
     glUniform1f(glGetUniformLocation(trailShader, "opacity"), trailOpacity);
     glUniform3fv(glGetUniformLocation(trailShader, "visibleMin"), 1, glm::value_ptr(visible.min));
     glUniform3fv(glGetUniformLocation(trailShader, "visibleMax"), 1, glm::value_ptr(visible.max));
 
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
+    setBlending(true);
     flowView->drawTrails(*trails);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
+    setBlending(false);
 }
 
 void Engine::updateProjection(unsigned int program) {

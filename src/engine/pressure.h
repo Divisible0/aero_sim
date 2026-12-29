@@ -41,6 +41,6 @@ private:
     static std::vector<Place> join(Level& level, const std::vector<Place>& places, int size);
     static Level blocksOf(const Level& level, int count);
     static void apply(const Level& level, const std::vector<float>& pressure, std::vector<float>& result);
-    static void sweep(Level& level, int sweeps);
+    static void sweep(Level& level, int times);
     void improve();
 };

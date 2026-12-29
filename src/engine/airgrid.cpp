@@ -27,13 +27,14 @@ AirGrid::AirGrid(const Box& box, const std::vector<const Body*>& objects, glm::v
     sortSides();
     findSlopes();
     findSpeeds();
+    markSqueezedCells();
 }
 
-CubeTree AirGrid::makeTree(const Box& box) {
-    if (box.max.y <= 0.0f) throw std::runtime_error("The model is below the ground");
-    Box air = box.grown(airMargin * box.longestSide());
+CubeTree AirGrid::makeTree(const Box& reach) {
+    if (reach.max.y <= 0.0f) throw std::runtime_error("The model is below the ground");
+    Box air = reach.grown(airMargin * reach.longestSide());
     air.min.y = std::max(air.min.y, 0.0f);
-    cellSize = box.longestSide() / cellsAlongObject;
+    cellSize = reach.longestSide() / cellsAlongObject;
     origin = air.min;
 
     int halvings = std::max(0, int(std::log2(air.longestSide() / cellSize / largestCubes)));
@@ -201,9 +202,8 @@ int AirGrid::nearestCell(glm::vec3 position) const {
     int nearest = cellAt(position);
     if (nearest >= 0) return nearest;
     float shortest = std::numeric_limits<float>::max();
-    for (int side = 0; side < 6; side++) {
-        glm::vec3 beside = position;
-        beside[side / 2] += side % 2 ? cellSize : -cellSize;
+    for (int k = 0; k < 27; k++) { // the cubes around it
+        glm::vec3 beside = position + glm::vec3(glm::ivec3(k % 3, k / 3 % 3, k / 9) - 1) * cellSize;
         int cell = cellAt(beside);
         if (cell < 0 || cell == outside() || glm::distance(middle(cell), position) >= shortest) continue;
         shortest = glm::distance(middle(cell), position);

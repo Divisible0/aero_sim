@@ -1,8 +1,7 @@
 #include "engine/mesh.h"
 
-Mesh::Mesh(const std::vector<float>& vertices, GLenum m) {
+Mesh::Mesh(const std::vector<float>& vertices) {
 
-    mode = m;
     const int floatsPerVertex = 10; // 3 direction, 4 color, 3 normal
     vertexCount = vertices.size() / floatsPerVertex;
 
@@ -26,5 +25,5 @@ Mesh::~Mesh() {
 
 void Mesh::draw() {
     glBindVertexArray(VAO);
-    glDrawArrays(mode, 0, vertexCount);
+    glDrawArrays(GL_TRIANGLES, 0, vertexCount);
 }

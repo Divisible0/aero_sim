@@ -6,6 +6,35 @@
 #include <vector>
 #include <GL/glew.h>
 
+static unsigned int make_module(const std::string& filepath, unsigned int module_type) {
+
+    std::ifstream file(filepath);
+    if (!file) {
+        std::cout << "Could not open file: " << filepath << std::endl;
+        exit(EXIT_FAILURE);
+    }
+    std::stringstream source;
+    source << file.rdbuf();
+    std::string shaderSource = source.str();
+    const char* shaderSrc = shaderSource.c_str();
+
+    //compiles shader
+    unsigned int shaderModule = glCreateShader(module_type);
+    glShaderSource(shaderModule, 1, &shaderSrc, NULL);
+    glCompileShader(shaderModule);
+
+    //checks if shader compilation worked
+    int success;
+    glGetShaderiv(shaderModule, GL_COMPILE_STATUS, &success);
+    if (!success) {
+        char infoLog[1024];
+        glGetShaderInfoLog(shaderModule, 1024, NULL, infoLog);
+        std::cout << "Shader compilation failed\n" << infoLog << std::endl;
+    }
+
+    return shaderModule;
+}
+
 unsigned int make_shader(const std::string& vertex_filepath, const std::string& fragment_filepath) {
 
     std::vector<unsigned int> modules;
@@ -31,41 +60,4 @@ unsigned int make_shader(const std::string& vertex_filepath, const std::string& 
     }
 
     return shader;
-}
-
-unsigned int make_module(const std::string& filepath, unsigned int module_type) {
-
-    std::ifstream file;
-    std::stringstream bufferedLines;
-    std::string line;
-
-    file.open(filepath);
-    if (!file) {
-        std::cout << "Could not open file: " << filepath << std::endl;
-        exit(EXIT_FAILURE);
-    }
-    while (std::getline(file, line)) {
-        bufferedLines << line << "\n";
-    }
-
-    std::string shaderSource = bufferedLines.str();
-    const char* shaderSrc = shaderSource.c_str();
-    bufferedLines.str("");
-    file.close();
-
-    //compiles shader
-    unsigned int shaderModule = glCreateShader(module_type);
-    glShaderSource(shaderModule, 1, &shaderSrc, NULL);
-    glCompileShader(shaderModule);
-
-    //checks if shader compilation worked
-    int success;
-    glGetShaderiv(shaderModule, GL_COMPILE_STATUS, &success);
-    if (!success) {
-        char infoLog[1024];
-        glGetShaderInfoLog(shaderModule, 1024, NULL, infoLog);
-        std::cout << "Shader compilation failed\n" << infoLog << std::endl;
-    }
-
-    return shaderModule;
 }

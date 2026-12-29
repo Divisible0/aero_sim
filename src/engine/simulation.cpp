@@ -23,12 +23,12 @@ static void assign(const ConfigSetting& read, Setting& setting) {
     }, setting.variable);
 }
 
-Simulation loadSimulation(const std::string& path) {
-    Simulation simulation;
-    auto& [model, air, particles] = simulation;
+using Settings = std::map<std::string, Setting>;
 
-    // Every value a simulation file can contain, true if it has to be there
-    std::map<std::string, Setting> settings = {
+// Every value a simulation file can contain, true if it has to be there
+static Settings settingsOf(Simulation& simulation) {
+    auto& [model, air, particles] = simulation;
+    return {
         {"model.file", {&model.file, true}},
         {"model.position", {&model.position}},
         {"model.rotation", {&model.rotation}},
@@ -43,7 +43,10 @@ Simulation loadSimulation(const std::string& path) {
         {"particles.layerSpacing", {&particles.layerSpacing, true}},
         {"particles.margin", {&particles.margin, true}},
     };
+}
 
+// Fills the variables behind the settings from the file
+static void readSettings(const std::string& path, Settings& settings) {
     for (const ConfigSetting& read : readConfig(path)) {
         auto setting = settings.find(read.name);
         if (setting == settings.end()) throw std::runtime_error(read.place + "unknown setting " + read.name);
@@ -55,8 +58,11 @@ Simulation loadSimulation(const std::string& path) {
     for (const auto& [name, setting] : settings) {
         if (setting.required && setting.place.empty()) throw std::runtime_error(path + ": " + name + " is missing");
     }
+}
 
-    // Values the simulation can't work with
+// Values the simulation can't work with
+static void checkValues(const Simulation& simulation, const Settings& settings) {
+    const auto& [model, air, particles] = simulation;
     auto check = [&](bool valid, const std::string& name, const std::string& rule) {
         if (!valid) throw std::runtime_error(settings.at(name).place + name + " " + rule);
     };
@@ -66,9 +72,17 @@ Simulation loadSimulation(const std::string& path) {
     check(particles.spacing > 0.0f, "particles.spacing", "has to be above 0");
     check(particles.layerSpacing > 0.0f, "particles.layerSpacing", "has to be above 0");
     check(particles.margin >= 0.0f, "particles.margin", "can't be below 0");
+}
+
+Simulation loadSimulation(const std::string& path) {
+    Simulation simulation;
+    Settings settings = settingsOf(simulation);
+    readSettings(path, settings);
+    checkValues(simulation, settings);
 
     // The model is searched from the folder of the simulation file, a full path stays as it is
-    model.file = (std::filesystem::path(path).parent_path() / model.file).lexically_normal().string();
+    std::string& file = simulation.model.file;
+    file = (std::filesystem::path(path).parent_path() / file).lexically_normal().string();
 
     return simulation;
 }

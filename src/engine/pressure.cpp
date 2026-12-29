@@ -6,7 +6,6 @@
 #include "engine/parallel.h"
 
 static const int maxRounds = 100;
-static const int maxLevels = 24;
 static const int smallestLevel = 50; // cells
 static const int sweeps = 2; // before and after the larger blocks
 static const int lastSweeps = 40; // on the largest blocks
@@ -21,7 +20,7 @@ PressureSolver::PressureSolver(const AirGrid& grid) {
         places.push_back({cube.place, cube.size});
         largest = std::max(largest, cube.size);
     }
-    for (int size = 2; size <= largest && int(levels.size()) < maxLevels && levels.back().count() > smallestLevel; size *= 2) {
+    for (int size = 2; size <= largest && levels.back().count() > smallestLevel; size *= 2) {
         places = join(levels.back(), places, size);
         levels.push_back(blocksOf(levels.back(), places.size()));
     }
@@ -116,8 +115,8 @@ void PressureSolver::apply(const Level& level, const std::vector<float>& pressur
 }
 
 // Every cell takes the pressure that would be right if its neighbors were right
-void PressureSolver::sweep(Level& level, int sweeps) {
-    for (int k = 0; k < sweeps; k++) {
+void PressureSolver::sweep(Level& level, int times) {
+    for (int k = 0; k < times; k++) {
         apply(level, level.pressure, level.left);
         forEach(level.count(), [&](int i) { level.pressure[i] += damping * (level.surplus[i] - level.left[i]) / level.weight[i]; });
     }

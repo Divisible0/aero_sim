@@ -44,6 +44,8 @@ struct Engine {
     Engine();
     ~Engine();
 
+    void loadShaders();
+
     void load(const Simulation& simulation); // has to be called before run
 
     void run();

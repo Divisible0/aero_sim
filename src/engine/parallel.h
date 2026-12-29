@@ -31,13 +31,7 @@ double sumOf(int count, const Value& value) {
     auto sumBlock = [&](int b) {
         for (int i = b * block; i < std::min((b + 1) * block, count); i++) sums[b] += value(i);
     };
-    std::vector<std::thread> threads;
-    std::atomic<int> next(0);
-    auto takeBlocks = [&] { for (int b = next++; b < int(sums.size()); b = next++) sumBlock(b); };
-    int helpers = std::min(int(std::thread::hardware_concurrency()), int(sums.size())) - 1;
-    for (int i = 0; i < helpers; i++) threads.emplace_back(takeBlocks);
-    takeBlocks();
-    for (std::thread& thread : threads) thread.join();
+    forEach(int(sums.size()), sumBlock, 1);
     double total = 0.0;
     for (double sum : sums) total += sum;
     return total;

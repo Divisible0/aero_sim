@@ -13,15 +13,25 @@ static const float friction = 0.0128f; // of a turbulent layer (Prandtl)
 static const float layerLimit = 0.06f; // the air tears off where its layer grows faster (Buri)
 static const float layerEdge = 10.0f; // how far the slow air reaches, as part of the thickness its missing momentum has
 static const float layerMemory = 3.0f; // the layer doesn't notice changes that are shorter than this, in layers
+static const float layerGrowth = 1.25f * friction; // of the layer with the distance (Buri)
+static const float fullPart = 0.25f; // of the air has to come from a surface, so that its layer counts fully
+static const float largestSpeedup = 10.0f; // ratio of the speed upstream to the speed here
+static const float tornShear = 0.5f; // loss where the air tears off (speed^2 / 2), friction can't take more
 
 AirFlow::AirFlow(const AirGrid& grid) : grid(grid), solver(grid) {
     readGrid([](const Body&, glm::vec3) { return glm::vec3(0.0f); });
 
-    // The speeds don't depend on this time, only the pressure does. The first solution doesn't know the skew of the faces.
+    // Without wind the air is at rest and there is nothing to solve
+    float speed = glm::length(grid.wind);
+    if (speed == 0.0f) return;
+
+    // The allowed error is a part of the pressure of the wind, which fits to the time the wind needs to cross a smallest cube.
+    // The first solution doesn't know the skew of the faces.
+    float time = grid.cellSize / speed;
     for (int round = 0; round < startRounds; round++) {
         for (size_t f = 0; f < grid.faces.size(); f++) flow[f] = glm::dot(grid.faces[f].area, grid.wind);
         std::fill(velocity.begin(), velocity.end(), grid.wind);
-        balance(1.0f);
+        balance(time);
     }
     std::fill(pressure.begin(), pressure.end(), 0.0f);
     std::fill(pull.begin(), pull.end(), glm::vec3(0.0f));
@@ -36,9 +46,6 @@ void AirFlow::readGrid(const SurfaceVelocity& surfaceVelocity) {
     slopes.assign(count, glm::mat3(0.0f));
     surplus.assign(count, 0.0f);
     flow.assign(grid.faces.size(), 0.0f);
-    allowed.resize(count);
-    for (size_t i = 0; i < count; i++) allowed[i] = imbalance * glm::dot(grid.wind, grid.wind) * std::cbrt(grid.cells[i].volume);
-
     surfaces.clear();
     surfaceIn.assign(count, -1);
     wallFlow.clear();
@@ -54,6 +61,12 @@ void AirFlow::readGrid(const SurfaceVelocity& surfaceVelocity) {
         wallFlow.push_back(glm::dot(wall.area, surface.velocity));
     }
     for (Surface& surface : surfaces) surface.normal /= std::max(glm::length(surface.normal), 1e-20f);
+    grownLayers.assign(surfaces.size(), 0.0f);
+
+    fastestSquared = std::max(fastestSquared, glm::dot(grid.wind, grid.wind));
+    for (const Surface& surface : surfaces) fastestSquared = std::max(fastestSquared, glm::dot(surface.velocity, surface.velocity));
+    allowed.resize(count);
+    for (size_t i = 0; i < count; i++) allowed[i] = imbalance * fastestSquared * std::cbrt(grid.cells[i].volume);
 }
 
 // The cells follow the objects, and the air stays where it is
@@ -62,14 +75,23 @@ void AirFlow::moveObjects(const SurfaceVelocity& surfaceVelocity) {
     grid = AirGrid(grid.box, grid.objects, grid.wind);
     solver = PressureSolver(grid);
     readGrid(surfaceVelocity);
+    copyPressure(before);
+    forEach(grid.faces.size(), [&](int f) { flow[f] = flowBefore(before, f); });
+    forEach(grid.outside(), [&](int i) { velocity[i] = speedIn(i); });
+    copyLayers(before);
+}
+
+// Pressure and pull of the cell that was at the same place
+void AirFlow::copyPressure(const AirFlow& before) {
     forEach(grid.outside(), [&](int i) {
         int old = before.grid.nearestCell(grid.middle(i));
         if (old < 0) return;
         pressure[i] = before.pressure[old];
         pull[i] = before.pull[old];
     });
-    forEach(grid.faces.size(), [&](int f) { flow[f] = flowBefore(before, f); });
-    forEach(grid.outside(), [&](int i) { velocity[i] = speedIn(i); });
+}
+
+void AirFlow::copyLayers(const AirFlow& before) {
     for (Surface& surface : surfaces) {
         int old = before.grid.nearestCell(grid.middle(surface.cell));
         if (old >= 0 && before.surfaceIn[old] >= 0) surface.layer = before.surfaces[before.surfaceIn[old]].layer;
@@ -157,34 +179,51 @@ glm::vec3 AirFlow::gainThroughSides(int cell, float dt) const {
 //
 // Where it grows too fast, the air tears off.
 void AirFlow::rubAtWalls(float dt) {
-    forEach(surfaces.size(), [&](int s) {
-        Surface& surface = surfaces[s];
-        float speed = glm::length(surface.wind);
-        float edge = speed > 0.0f ? layerEdge * std::pow(std::pow(surface.layer, 4.0f) * viscosity / speed, 0.2f) : 0.0f;
-        glm::vec3 air = velocityAt(grid.middle(surface.cell) + surface.normal * (grid.cellSize + edge)) - surface.velocity;
-        surface.wind = air - surface.normal * glm::dot(surface.normal, air);
-    });
+    forEach(surfaces.size(), [&](int s) { surfaces[s].wind = windOutside(surfaces[s]); });
 
-    std::vector<float> layers(surfaces.size());
     forEach(surfaces.size(), [&](int s) {
         const Surface& surface = surfaces[s];
-        layers[s] = surface.layer;
+        grownLayers[s] = surface.layer;
         float speed = glm::length(surface.wind);
         if (speed == 0.0f) return;
 
-        float distance = std::max(grid.cellSize, layerMemory * surface.layer);
-        Upstream before = findUpstream(surface, distance);
-        float slower = before.part > 0.0f ? std::min(before.speed / speed, 10.0f) : 1.0f;
-        float grown = before.layer * std::min(before.part / 0.25f, 1.0f) * std::pow(slower, 4.0f) + 1.25f * friction * distance;
-        layers[s] += std::min(speed * dt / distance, 1.0f) * (std::min(grown, grid.box.longestSide()) - surface.layer);
-
-        // Where it tears off, the air loses as much as at a sharp edge
-        bool tearsOff = layers[s] * (slower - 1.0f) / distance > layerLimit;
-        float shear = tearsOff ? 0.5f : std::min(friction * std::pow(viscosity / (speed * layers[s]), 0.2f), 0.5f);
-        float loss = speed * shear * surface.area * dt / grid.cells[surface.cell].volume;
-        change[surface.cell] -= (velocity[surface.cell] - surface.velocity) * std::min(loss, 1.0f);
+        Growth growth = growLayer(surface, dt);
+        grownLayers[s] = growth.layer;
+        slowAtSurface(surface, wallShear(speed, growth), dt);
     });
-    for (size_t s = 0; s < surfaces.size(); s++) surfaces[s].layer = layers[s];
+    for (size_t s = 0; s < surfaces.size(); s++) surfaces[s].layer = grownLayers[s];
+}
+
+// The air along the surface, just outside of the slow layer
+glm::vec3 AirFlow::windOutside(const Surface& surface) const {
+    float speed = glm::length(surface.wind);
+    float edge = speed > 0.0f ? layerEdge * std::pow(std::pow(surface.layer, 4.0f) * viscosity / speed, 0.2f) : 0.0f;
+    glm::vec3 air = velocityAt(grid.middle(surface.cell) + surface.normal * (grid.cellSize + edge)) - surface.velocity;
+    return air - surface.normal * glm::dot(surface.normal, air);
+}
+
+// Thickness of the layer after a step, the wind must not be 0
+AirFlow::Growth AirFlow::growLayer(const Surface& surface, float dt) const {
+    float speed = glm::length(surface.wind);
+    float distance = std::max(grid.cellSize, layerMemory * surface.layer);
+    Upstream before = findUpstream(surface, distance);
+    float slower = before.part > 0.0f ? std::min(before.speed / speed, largestSpeedup) : 1.0f;
+    float grown = before.layer * std::min(before.part / fullPart, 1.0f) * std::pow(slower, 4.0f) + layerGrowth * distance;
+    float layer = surface.layer;
+    layer += std::min(speed * dt / distance, 1.0f) * (std::min(grown, grid.box.longestSide()) - surface.layer);
+    return {layer, slower, distance};
+}
+
+// Friction as part of speed^2. Where the air tears off, it loses as much as at a sharp edge.
+float AirFlow::wallShear(float speed, const Growth& growth) const {
+    bool tearsOff = growth.layer * (growth.slower - 1.0f) / growth.distance > layerLimit;
+    return tearsOff ? tornShear : std::min(friction * std::pow(viscosity / (speed * growth.layer), 0.2f), tornShear);
+}
+
+void AirFlow::slowAtSurface(const Surface& surface, float shear, float dt) {
+    float speed = glm::length(surface.wind);
+    float loss = speed * shear * surface.area * dt / grid.cells[surface.cell].volume;
+    change[surface.cell] -= (velocity[surface.cell] - surface.velocity) * std::min(loss, 1.0f);
 }
 
 // The layer comes from the surface upstream. What comes from somewhere else is fresh air without a layer.
@@ -214,28 +253,41 @@ AirFlow::Upstream AirFlow::findUpstream(const Surface& surface, float distance) 
 
 // Second part of the equation: the pressure pushes air out of cells that get too much of it
 void AirFlow::balance(float dt) {
-    auto push = [&](int cell) { return grid.cells[cell].volume * glm::transpose(grid.cells[cell].toSpeed) * change[cell]; };
-    forEach(grid.faces.size(), [&](int f) {
-        const AirGrid::Face& face = grid.faces[f];
-        if (face.weight == 0.0f) return; // the wind stays
-        int lower = face.lower == grid.outside() ? face.upper : face.lower;
-        int upper = face.upper == grid.outside() ? face.lower : face.upper;
-
-        glm::vec3 gain = (change[lower] + change[upper]) / 2.0f;
-        glm::vec3 area = face.weight * (face.fromLower - face.fromUpper) + face.skew; // the same one the pressure pushes on
-        flow[f] += glm::dot(area, gain) - glm::dot(face.skew, pull[lower] + pull[upper]) / 2.0f * dt;
-        if (lower == upper || !(grid.cells[lower].isSqueezed || grid.cells[upper].isSqueezed)) return;
-
-        // Here, the mean can push the wrong way. Every cell pushes for its own part of the way, the exact opposite of speedIn.
-        flow[f] += face.weight * (glm::dot(face.fromLower, push(lower) - gain) - glm::dot(face.fromUpper, push(upper) - gain));
-    });
+    forEach(grid.faces.size(), [&](int f) { flow[f] = estimateFlow(f, dt); });
     findSurplus(dt);
     solver.solve(surplus, allowed, pressure);
+    pushFlow(dt);
+    updateSpeeds(dt);
+}
 
+// Air through a face after a step, before the new pressure
+float AirFlow::estimateFlow(int f, float dt) const {
+    auto push = [&](int cell) { return grid.cells[cell].volume * glm::transpose(grid.cells[cell].toSpeed) * change[cell]; };
+    const AirGrid::Face& face = grid.faces[f];
+    float result = flow[f];
+    if (face.weight == 0.0f) return result; // the wind stays
+    int lower = face.lower == grid.outside() ? face.upper : face.lower;
+    int upper = face.upper == grid.outside() ? face.lower : face.upper;
+
+    glm::vec3 gain = (change[lower] + change[upper]) / 2.0f;
+    glm::vec3 area = face.weight * (face.fromLower - face.fromUpper) + face.skew; // the same one the pressure pushes on
+    result += glm::dot(area, gain) - glm::dot(face.skew, pull[lower] + pull[upper]) / 2.0f * dt;
+    if (lower == upper || !(grid.cells[lower].isSqueezed || grid.cells[upper].isSqueezed)) return result;
+
+    // Here, the mean can push the wrong way. Every cell pushes for its own part of the way, the exact opposite of speedIn.
+    result += face.weight * (glm::dot(face.fromLower, push(lower) - gain) - glm::dot(face.fromUpper, push(upper) - gain));
+    return result;
+}
+
+void AirFlow::pushFlow(float dt) {
     forEach(grid.faces.size(), [&](int f) {
         const AirGrid::Face& face = grid.faces[f];
         flow[f] -= face.weight * (pressure[face.upper] - pressure[face.lower]) * dt;
     });
+}
+
+// Speed in the middle of the cells from the new flow, and the pull that led there
+void AirFlow::updateSpeeds(float dt) {
     forEach(grid.outside(), [&](int i) {
         glm::vec3 before = velocity[i];
         velocity[i] = speedIn(i);
@@ -258,8 +310,7 @@ glm::vec3 AirFlow::speedIn(int cell) const {
     glm::vec3 sum(0.0f);
     for (int s = grid.firstSide[cell]; s < grid.firstSide[cell + 1]; s++) {
         const AirGrid::Side& side = grid.sides[s];
-        const AirGrid::Face& face = grid.faces[side.face];
-        sum += (side.outwards > 0.0f ? face.fromLower : face.fromUpper) * side.outwards * flow[side.face];
+        sum += grid.toSide(side) * side.outwards * flow[side.face];
     }
     for (int w = grid.firstWall[cell]; w < grid.firstWall[cell + 1]; w++) sum += grid.walls[w].fromCell * wallFlow[w];
     return grid.cells[cell].toSpeed * sum;

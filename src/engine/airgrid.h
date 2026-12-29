@@ -9,6 +9,10 @@
 #include "engine/box.h"
 #include "engine/cubetree.h"
 
+struct Plane { // of the real surface at a wall
+    glm::vec3 normal, point;
+};
+
 // Divides the air around the objects into cells: cubes that get smaller towards the objects, the ones that touch an object
 // are bent, so that they follow its surface. Only shape, no air.
 struct AirGrid {
@@ -67,6 +71,9 @@ struct AirGrid {
     int cellAt(glm::vec3 position) const;
     int nearestCell(glm::vec3 position) const; // the bent cells reach into the cubes next to them. -1 deep inside an object
     glm::vec3 middle(int cell) const; // in the world
+    glm::vec3 toSide(const Side& side) const { // from the middle of the cell to the middle of the face
+        return side.outwards > 0.0f ? faces[side.face].fromLower : faces[side.face].fromUpper;
+    }
     const CubeTree::Cube& cubeOf(int cell) const { return tree.cubes[cells[cell].cube]; }
 
 private:
@@ -97,7 +104,7 @@ private:
     std::vector<int> bentIn; // number of the moves of each cube, -1 if it isn't bent
     std::vector<std::array<glm::vec3, 8>> moves; // of its corners to the surface, in smallest cubes
 
-    CubeTree makeTree(const Box& box);
+    CubeTree makeTree(const Box& reach);
     std::vector<Corners> cornersInCubes(const Body& body) const;
     void findCrossings();
     void crossTriangle(const Corners& triangle, const Body* body);
@@ -108,11 +115,17 @@ private:
     void closeTrappedAir();
     void moveCorners();
     void moveCorner(const Pull* pulls, int count);
+    std::array<int, 8> groupsAround(const std::array<int, 8>& cubes) const;
+    static std::vector<Plane> planesOfGroup(int wanted, const std::array<int, 8>& cubes, const std::array<int, 8>& group,
+                                            const Pull* pulls, int count);
+    void storeMove(int cube, int corner, glm::vec3 move);
     bool isBroken(int cube) const;
     void repairCells();
     glm::vec3 corner(int cube, glm::ivec3 part) const;
     std::array<glm::vec3, 4> cornersOf(int cube, int side) const;
     Quad quad(int cube, int side) const;
+    glm::vec3 centerOf(int cube) const;
+    static float pyramidVolume(const Quad& base, int side, glm::vec3 center);
     glm::vec3 fromMiddle(int cell, int cube, glm::vec3 point) const;
     void shapeCells();
     void shapeFaces();
@@ -120,5 +133,6 @@ private:
     void sortSides();
     void findSlopes();
     void findSpeeds();
-    void limitEnergy(int cell);
+    void limitSpeedEnergy(int cell);
+    void markSqueezedCells();
 };

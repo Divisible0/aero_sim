@@ -16,10 +16,6 @@ static const float smallestStraight = 0.3f; // cosine of the angle between a fac
 static const float largestGift = 1.25f; // energy a cell gives to its sides, as part of what it has
 static const float largestSkew = 1.0f; // as part of the area
 
-struct Plane { // of the real surface at a wall
-    glm::vec3 normal, point;
-};
-
 // The place nearest to all planes, found in several careful steps so that a corner doesn't slide along a flat surface
 static glm::vec3 nearestTo(const std::vector<Plane>& planes, glm::vec3 place) {
     for (int step = 0; step < 8; step++) {
@@ -32,6 +28,14 @@ static glm::vec3 nearestTo(const std::vector<Plane>& planes, glm::vec3 place) {
         place += glm::inverse(normals) * distances;
     }
     return place;
+}
+
+// From the corner to the planes, but not farther than allowed
+static glm::vec3 limitedMove(const std::vector<Plane>& planes, glm::ivec3 place, bool isOnGround) {
+    glm::vec3 move = nearestTo(planes, place) - glm::vec3(place);
+    move *= farthestMove / std::max(glm::length(move), farthestMove);
+    if (isOnGround) move.y = std::max(move.y, float(-place.y)); // not below the ground
+    return move;
 }
 
 static bool isBefore(glm::ivec3 a, glm::ivec3 b) {
@@ -67,11 +71,20 @@ void AirGrid::moveCorners() {
 void AirGrid::moveCorner(const Pull* pulls, int count) {
     glm::ivec3 place = pulls[0].corner;
     std::array<int, 8> cubes;
-    std::array<int, 8> group;
+    for (int k = 0; k < 8; k++) cubes[k] = tree.cubeAt(place - 1 + CubeTree::part(k));
+    std::array<int, 8> group = groupsAround(cubes);
+
     for (int k = 0; k < 8; k++) {
-        cubes[k] = tree.cubeAt(place - 1 + CubeTree::part(k));
-        group[k] = k;
+        if (cubes[k] < 0 || cellOf[cubes[k]] < 0) continue;
+        std::vector<Plane> planes = planesOfGroup(group[k], cubes, group, pulls, count);
+        storeMove(cubes[k], 7 - k, limitedMove(planes, place, origin.y <= 0.0f)); // it is the opposite corner of the cube
     }
+}
+
+// Which of the 8 cubes around a corner the air connects, they get the same number
+std::array<int, 8> AirGrid::groupsAround(const std::array<int, 8>& cubes) const {
+    std::array<int, 8> group;
+    for (int k = 0; k < 8; k++) group[k] = k;
     for (int round = 0; round < 3; round++) { // the longest way around a corner has 3 steps in each half
         for (int k = 0; k < 8; k++) {
             for (int axis = 0; axis < 3; axis++) {
@@ -82,36 +95,47 @@ void AirGrid::moveCorner(const Pull* pulls, int count) {
             }
         }
     }
+    return group;
+}
 
-    for (int k = 0; k < 8; k++) {
-        if (cubes[k] < 0 || cellOf[cubes[k]] < 0) continue;
-        std::vector<Plane> planes;
-        for (int i = 0; i < count; i++) {
-            int in = std::find(cubes.begin(), cubes.end(), pulls[i].cube) - cubes.begin();
-            if (group[in] == group[k]) planes.push_back({pulls[i].normal, pulls[i].point});
-        }
-        glm::vec3 move = nearestTo(planes, place) - glm::vec3(place);
-        move *= farthestMove / std::max(glm::length(move), farthestMove);
-        if (origin.y <= 0.0f) move.y = std::max(move.y, float(-place.y)); // not below the ground
-
-        int& bent = bentIn[cubes[k]];
-        if (bent < 0) {
-            bent = moves.size();
-            moves.push_back({});
-        }
-        moves[bent][7 - k] = move; // it is the opposite corner of the cube
+// Of the walls that belong to the cubes of this group
+std::vector<Plane> AirGrid::planesOfGroup(int wanted, const std::array<int, 8>& cubes, const std::array<int, 8>& group,
+                                          const Pull* pulls, int count) {
+    std::vector<Plane> planes;
+    for (int i = 0; i < count; i++) {
+        int in = std::find(cubes.begin(), cubes.end(), pulls[i].cube) - cubes.begin();
+        if (group[in] == wanted) planes.push_back({pulls[i].normal, pulls[i].point});
     }
+    return planes;
+}
+
+void AirGrid::storeMove(int cube, int corner, glm::vec3 move) {
+    int& bent = bentIn[cube];
+    if (bent < 0) {
+        bent = moves.size();
+        moves.push_back({});
+    }
+    moves[bent][corner] = move;
+}
+
+glm::vec3 AirGrid::centerOf(int cube) const {
+    glm::vec3 center(0.0f);
+    for (int k = 0; k < 8; k++) center += corner(cube, CubeTree::part(k)) / 8.0f;
+    return center;
+}
+
+// Of the pyramid from the center to a side
+float AirGrid::pyramidVolume(const Quad& base, int side, glm::vec3 center) {
+    return glm::dot(base.area, base.middle - center) / (side % 2 ? 3.0f : -3.0f);
 }
 
 // Air can only flow through a cell as it should if none of its open sides lies behind its center, and if enough of it is left
 bool AirGrid::isBroken(int cube) const {
     if (cellOf[cube] < 0) return false;
-    glm::vec3 center(0.0f);
-    for (int k = 0; k < 8; k++) center += corner(cube, CubeTree::part(k)) / 8.0f;
+    glm::vec3 center = centerOf(cube);
     float volume = 0.0f;
     for (int side = 0; side < 6; side++) {
-        Quad base = quad(cube, side);
-        float pyramid = glm::dot(base.area, base.middle - center) / (side % 2 ? 3.0f : -3.0f);
+        float pyramid = pyramidVolume(quad(cube, side), side, center);
         if (pyramid < 0.0f && !(closed[cube] >> side & 1)) return true;
         volume += pyramid;
     }
@@ -186,13 +210,12 @@ void AirGrid::shapeCells() {
         cell.volume = length * length * length;
         if (bentIn[cell.cube] < 0) continue;
 
-        glm::vec3 center(0.0f);
-        for (int k = 0; k < 8; k++) center += corner(cell.cube, CubeTree::part(k)) / 8.0f;
+        glm::vec3 center = centerOf(cell.cube);
         float volume = 0.0f;
         glm::vec3 middle(0.0f);
         for (int side = 0; side < 6; side++) {
             Quad base = quad(cell.cube, side);
-            float pyramid = glm::dot(base.area, base.middle - center) / (side % 2 ? 3.0f : -3.0f);
+            float pyramid = pyramidVolume(base, side, center);
             volume += pyramid;
             middle += pyramid * (center + 3.0f * base.middle) / 4.0f;
         }
@@ -269,7 +292,8 @@ void AirGrid::findSlopes() {
             sum += face.weight * glm::outerProduct(line, line);
             sides[s].slope = face.weight * line;
         }
-        glm::mat3 toSlope = glm::inverse(sum);
+        // Divided by the volume and back, otherwise the determinant of small cells becomes 0
+        glm::mat3 toSlope = glm::inverse(sum / cells[i].volume) / cells[i].volume;
         for (int s = firstSide[i]; s < firstSide[i + 1]; s++) sides[s].slope = toSlope * sides[s].slope;
     }
 }
@@ -287,20 +311,31 @@ static float largestStretch(const glm::mat3& matrix) {
     return stretch;
 }
 
-// The speed of a cell can't hold more energy than the air that flows through its sides. In a cube, both are equal. A squeezed
-// cell would also give its sides more energy than it has.
-void AirGrid::limitEnergy(int i) {
+// The speed of a cell can't hold more energy than the air that flows through its sides. In a cube, both are equal.
+void AirGrid::limitSpeedEnergy(int i) {
     Cell& cell = cells[i];
-    glm::mat3 held(0.0f), given(0.0f);
+    glm::mat3 held(0.0f);
     for (int s = firstSide[i]; s < firstSide[i + 1]; s++) {
         const Face& face = faces[sides[s].face];
         if (face.weight == 0.0f) continue; // the wind stays
-        glm::vec3 part = cell.toSpeed * (sides[s].outwards > 0.0f ? face.fromLower : face.fromUpper);
+        glm::vec3 part = cell.toSpeed * toSide(sides[s]);
         held += face.weight * cell.volume * glm::outerProduct(part, part);
-        given += glm::outerProduct(face.area, face.area) / (2.0f * face.weight * cell.volume);
     }
     cell.toSpeed /= std::sqrt(std::max(largestStretch(held), 1.0f));
-    cell.isSqueezed = largestStretch(given) > largestGift;
+}
+
+// A squeezed cell would give its sides more energy than it has
+void AirGrid::markSqueezedCells() {
+    for (int i = 0; i < outside(); i++) {
+        Cell& cell = cells[i];
+        glm::mat3 given(0.0f);
+        for (int s = firstSide[i]; s < firstSide[i + 1]; s++) {
+            const Face& face = faces[sides[s].face];
+            if (face.weight == 0.0f) continue;
+            given += glm::outerProduct(face.area, face.area) / (2.0f * face.weight * cell.volume);
+        }
+        cell.isSqueezed = largestStretch(given) > largestGift;
+    }
 }
 
 // What comes in on one side and leaves on the other one moves by the distance between them. For flat sides, the sum is the
@@ -310,10 +345,10 @@ void AirGrid::findSpeeds() {
         glm::mat3 sum(0.0f);
         for (int s = firstSide[i]; s < firstSide[i + 1]; s++) {
             const Face& face = faces[sides[s].face];
-            sum += glm::outerProduct(sides[s].outwards > 0.0f ? face.fromLower : face.fromUpper, sides[s].outwards * face.area);
+            sum += glm::outerProduct(toSide(sides[s]), sides[s].outwards * face.area);
         }
         for (int w = firstWall[i]; w < firstWall[i + 1]; w++) sum += glm::outerProduct(walls[w].fromCell, walls[w].area);
-        cells[i].toSpeed = glm::inverse(sum);
-        limitEnergy(i);
+        cells[i].toSpeed = glm::inverse(sum / cells[i].volume) / cells[i].volume; // as in findSlopes
+        limitSpeedEnergy(i);
     }
 }

@@ -46,23 +46,39 @@ private:
         float layer, speed;
         float part; // of the air that comes from a surface
     };
+    struct Growth { // of the slow layer in a step
+        float layer;
+        float slower; // how much faster the air upstream is
+        float distance; // to there
+    };
     std::vector<Surface> surfaces;
     std::vector<int> surfaceIn; // number of the surface in a cell, -1 without one
     std::vector<float> wallFlow; // air that a moving surface makes room for
+    std::vector<float> grownLayers; // of the surfaces, only scratch memory for one step of rubAtWalls
 
     PressureSolver solver;
     std::vector<glm::mat3> slopes; // how the velocity changes along each axis
     std::vector<glm::vec3> change; // of the velocity in a step, without the pressure
     std::vector<float> surplus, allowed;
+    float fastestSquared = 0.0f; // speed of the wind or of a surface so far, sets the allowed error
 
     void readGrid(const SurfaceVelocity& surfaceVelocity);
+    void copyPressure(const AirFlow& before);
+    void copyLayers(const AirFlow& before);
     float flowBefore(const AirFlow& before, int face) const;
     float crossings() const;
     void carry(float dt);
     glm::vec3 gainThroughSides(int cell, float dt) const;
     void rubAtWalls(float dt);
+    glm::vec3 windOutside(const Surface& surface) const;
+    Growth growLayer(const Surface& surface, float dt) const;
     Upstream findUpstream(const Surface& surface, float distance) const;
+    float wallShear(float speed, const Growth& growth) const;
+    void slowAtSurface(const Surface& surface, float shear, float dt);
     void balance(float dt);
+    float estimateFlow(int face, float dt) const;
+    void pushFlow(float dt);
+    void updateSpeeds(float dt);
     void findSurplus(float dt);
     glm::vec3 speedIn(int cell) const;
 };
