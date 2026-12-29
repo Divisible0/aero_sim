@@ -27,8 +27,8 @@ struct ConfigReader {
     Token token; // the one that is looked at
     std::vector<ConfigSetting> settings;
 
-    std::string place(int line) const {
-        return path + ", line " + std::to_string(line) + ": ";
+    std::string place(int atLine) const {
+        return path + ", line " + std::to_string(atLine) + ": ";
     }
 
     [[noreturn]] void failExpected(const std::string& expected) const {

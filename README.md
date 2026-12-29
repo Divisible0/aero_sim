@@ -31,7 +31,7 @@ An `.aero_sim` file describes one simulation: the model, the air and the particl
 More specific documentation on simulation files can be found in [simulation.md](simulation.md).
 
 > [!IMPORTANT]
-> Models have to be `.obj` files made of triangles, with normals. In Blender, turn on **Triangulated Mesh** and **Normals** when exporting, with **-Z** as forward and **Y** as up axis. The colors come from the `.mtl` file, which has to be in the same folder. File and material names in it can't contain spaces.
+> Models have to be `.obj` files with a closed surface without holes. In Blender, turn on **Normals** when exporting, otherwise the model looks flat, with **-Z** as forward and **Y** as up axis. The colors come from the `.mtl` file, which has to be in the same folder.
 
 
 ## Project structure

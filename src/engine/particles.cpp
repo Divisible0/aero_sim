@@ -9,8 +9,7 @@ static glm::vec3 transform(const glm::mat4& matrix, glm::vec3 point) {
 }
 
 static float worldUnit(glm::vec3 scale) {
-    scale = glm::abs(scale);
-    return 1.0f / std::max(std::min({scale.x, scale.y, scale.z}), 0.000001f);
+    return 1.0f / std::min({scale.x, scale.y, scale.z});
 }
 
 
@@ -20,16 +19,14 @@ Collider::Collider(const Body& object) :
     grid(object.triangles, worldUnit(object.scale)),
     toLocal(glm::inverse(object.modelMatrix())) {}
 
-void Collider::update() {
+void Collider::update(float dt) {
     glm::mat4 toLocalBefore = toLocal;
     glm::mat4 toWorld = object->modelMatrix();
     toLocal = glm::inverse(toWorld);
 
     moved = toLocal != toLocalBefore;
-    if (moved) {
-        carry = toWorld * toLocalBefore;
-        carryBack = glm::inverse(carry);
-    }
+    carry = moved ? toWorld * toLocalBefore : glm::mat4(1.0f);
+    motion = (glm::mat4(1.0f) - glm::inverse(carry)) / dt;
 
     if (scale != object->scale) {
         scale = object->scale;
@@ -39,24 +36,25 @@ void Collider::update() {
 
 Hit Collider::findHit(glm::vec3 from, glm::vec3 to) const {
     Hit hit = grid.findHit(transform(toLocal, from), transform(toLocal, to));
-    if (hit.found) hit.normal = glm::normalize(glm::transpose(glm::mat3(toLocal)) * hit.normal);
+    if (hit.found()) hit.normal = glm::normalize(glm::transpose(glm::mat3(toLocal)) * hit.normal);
     return hit;
 }
 
-glm::vec3 Collider::surfaceVelocity(glm::vec3 point, float dt) const {
-    if (!moved) return glm::vec3(0.0f);
-    return (point - transform(carryBack, point)) / dt;
+glm::vec3 Collider::surfaceVelocity(glm::vec3 point) const {
+    return transform(motion, point);
 }
 
 
-ParticleSystem::ParticleSystem(const AirSettings& air, const ParticleSettings& settings, const Box& model) : air(air), settings(settings) {
-    createStream(model);
+ParticleSystem::ParticleSystem(const AirSettings& air, const ParticleSettings& settings, const Box& model, const AirGrid& grid) : air(air), flow(grid) {
+    for (const Body* object : grid.objects) colliders.push_back(Collider(*object));
+    createStream(settings, model);
 
     particles.resize(layerAges.size() * starts.size());
     for (size_t layer = 0; layer < layerAges.size(); layer++) startLayer(layer);
+    leaveOutHidden();
 }
 
-void ParticleSystem::createStream(const Box& model) {
+void ParticleSystem::createStream(const ParticleSettings& settings, const Box& model) {
 
     // Speed the undisturbed air settles at
     streamVelocity = air.velocity;
@@ -96,14 +94,12 @@ void ParticleSystem::startLayer(size_t layer) {
     for (size_t column = 0; column < starts.size(); column++) {
         int i = layer * starts.size() + column;
         glm::vec3 pos = starts[column] + streamVelocity * layerAges[layer];
-        particles[i] = {pos, streamVelocity, pos.y > 0.0f, false};
+        particles[i] = {pos, streamVelocity, pos.y > 0.0f};
     }
 }
 
-void ParticleSystem::addObject(const Body& object) {
-    colliders.push_back(Collider(object));
-
-    // Leave out particles that would start inside or behind the object, searched in short steps to stay fast
+// Leaves out particles that would start inside or behind an object, searched in short steps to stay fast
+void ParticleSystem::leaveOutHidden() {
     for (size_t i = 0; i < particles.size(); i++) {
         Particle& p = particles[i];
         glm::vec3 start = starts[i % starts.size()];
@@ -111,17 +107,12 @@ void ParticleSystem::addObject(const Body& object) {
         glm::vec3 step = (p.pos - start) / float(steps);
         for (int k = 0; k < steps && p.flying; k++) {
             glm::vec3 from = start + step * float(k);
-            p.flying = !colliders.back().findHit(from, from + step).found;
+            for (const Collider& collider : colliders) p.flying = p.flying && !collider.findHit(from, from + step).found();
         }
     }
 }
 
-void ParticleSystem::removeObject(const Body& object) {
-    colliders.erase(std::remove_if(colliders.begin(), colliders.end(),
-        [&](const Collider& collider) { return collider.object == &object; }), colliders.end());
-}
-
-void ParticleSystem::moveParticle(int i, glm::vec3 from, glm::vec3 move, const Collider* only, float dt) {
+void ParticleSystem::moveParticle(int i, glm::vec3 from, glm::vec3 move, const Collider* only) {
     Particle& p = particles[i];
     p.pos = from;
 
@@ -131,7 +122,7 @@ void ParticleSystem::moveParticle(int i, glm::vec3 from, glm::vec3 move, const C
         for (const Collider& collider : colliders) {
             if (only && only != &collider) continue;
             Hit hit = collider.findHit(start, end);
-            if (hit.found && (!nearest.found || hit.time < nearest.time)) {
+            if (hit.time < nearest.time) {
                 nearest = hit;
                 touched = &collider;
             }
@@ -141,22 +132,17 @@ void ParticleSystem::moveParticle(int i, glm::vec3 from, glm::vec3 move, const C
 
     for (int bounce = 0; bounce < 5; bounce++) {
         Hit hit = findHit(p.pos, p.pos + move);
-        if (!hit.found) {
-            p.pos += move;
-            break;
-        }
-
-        p.touched = true;
+        p.pos += move * hit.time;
+        if (!hit.found()) break;
 
         // The surface only takes away the velocity towards it
-        p.pos += move * hit.time;
-        glm::vec3 relative = p.vel - touched->surfaceVelocity(p.pos, dt);
+        glm::vec3 relative = p.vel - touched->surfaceVelocity(p.pos);
         p.vel -= std::min(glm::dot(relative, hit.normal), 0.0f) * hit.normal;
 
         // Keep a small gap where there is space for it
         glm::vec3 contact = p.pos + hit.normal * surfaceGap;
-        if (!findHit(p.pos, contact).found) p.pos = contact;
-        if (!only) contacts.push_back({i, p.pos, p.vel});
+        if (!findHit(p.pos, contact).found()) p.pos = contact;
+        contacts.push_back({i, p.pos, p.vel});
 
         // Slide along the surface with the rest of the move
         move *= 1.0f - hit.time;
@@ -166,7 +152,19 @@ void ParticleSystem::moveParticle(int i, glm::vec3 from, glm::vec3 move, const C
 
 void ParticleSystem::update(float dt) { // This was done by Claude
     contacts.clear();
-    for (Collider& collider : colliders) collider.update();
+    bool moved = false; // also if an object has just stopped, because its walls still have the old speed
+    for (Collider& collider : colliders) {
+        moved = moved || collider.moved;
+        collider.update(dt);
+        moved = moved || collider.moved;
+    }
+    if (moved) {
+        flow.moveObjects([&](const Body& body, glm::vec3 point) {
+            auto isSame = [&](const Collider& collider) { return collider.object == &body; };
+            return std::find_if(colliders.begin(), colliders.end(), isSame)->surfaceVelocity(point);
+        });
+    }
+    flow.update(dt);
 
     // The pull of the air gets weaker during a step, this makes the resulting velocity exact
     float pullTime = air.pull > 0.0f ? -std::expm1(-air.pull * dt) / air.pull : dt;
@@ -193,15 +191,16 @@ void ParticleSystem::updateParticle(int i, float dt, float pullTime) {
     for (const Collider& collider : colliders) {
         if (!collider.moved) continue;
         glm::vec3 carried = transform(collider.carry, p.pos);
-        moveParticle(i, carried, p.pos - carried, &collider, dt);
+        moveParticle(i, carried, p.pos - carried, &collider);
     }
 
     // The air carries the particle, at most down to the ground
     glm::vec3 velocityBefore = p.vel;
-    p.vel += (air.acceleration + (air.velocity - p.vel) * air.pull) * pullTime;
+    glm::vec3 airVelocity = flow.velocityAt(p.pos + p.vel * dt / 2.0f); // in the middle of the step
+    p.vel += (air.acceleration + (airVelocity - p.vel) * air.pull) * pullTime;
     glm::vec3 move = (velocityBefore + p.vel) / 2.0f * dt;
     if (p.pos.y + move.y < 0.0f) move *= std::max(p.pos.y, 0.0f) / -move.y;
-    moveParticle(i, p.pos, move, nullptr, dt);
+    moveParticle(i, p.pos, move, nullptr);
 
     // It stops on the ground
     if (p.pos.y < 0.001f) p.flying = false;

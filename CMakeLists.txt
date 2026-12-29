@@ -10,11 +10,12 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-set(dependencies OpenGL::GL glfw GLEW::GLEW)
+set(dependencies OpenGL::GL glfw GLEW::GLEW Threads::Threads)
 
 find_package(OpenGL REQUIRED)
 find_package(glfw3 REQUIRED)
 find_package(GLEW REQUIRED)
+find_package(Threads REQUIRED)
 
 add_executable(
     aero_sim
@@ -24,6 +25,12 @@ add_executable(
     src/engine/mesh.cpp
     src/engine/objloader.cpp
     src/engine/body.cpp
+    src/engine/cubetree.cpp
+    src/engine/airgrid.cpp
+    src/engine/cellshape.cpp
+    src/engine/parallel.cpp
+    src/engine/pressure.cpp
+    src/engine/airflow.cpp
     src/engine/object.cpp
     src/engine/grid.cpp
     src/engine/camera.cpp

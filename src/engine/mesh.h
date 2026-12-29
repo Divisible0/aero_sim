@@ -6,9 +6,8 @@ struct Mesh {
     unsigned int VAO; 
     unsigned int VBO;
     int vertexCount;
-    GLenum mode;
 
-    Mesh(const std::vector<float>& vertices, GLenum mode);
+    Mesh(const std::vector<float>& vertices);
     ~Mesh();
 
     Mesh(const Mesh&) = delete;

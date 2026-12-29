@@ -1,4 +1,7 @@
 #include "engine/body.h"
+#include <algorithm>
+#include <map>
+#include <tuple>
 #include <glm/gtc/matrix_transform.hpp>
 
 void Body::readTriangles(const std::vector<float>& vertices) {
@@ -74,4 +77,30 @@ Box Body::reach() const {
         }
     }
     return box;
+}
+
+// Positive if the triangles face outwards
+float Body::volume() const {
+    float sum = 0.0f;
+    for (const Triangle& triangle : triangles) sum += glm::dot(triangle.a, glm::cross(triangle.b, triangle.c));
+    return sum / 6.0f;
+}
+
+// Without holes, the triangles use every edge equally often in both directions
+bool Body::isClosed() const {
+    using Corner = std::tuple<float, float, float>;
+    std::map<std::pair<Corner, Corner>, int> edges;
+    auto count = [&](glm::vec3 from, glm::vec3 to) {
+        Corner start(from.x, from.y, from.z);
+        Corner end(to.x, to.y, to.z);
+        if (start < end) edges[{start, end}]++;
+        else if (end < start) edges[{end, start}]--;
+    };
+
+    for (const Triangle& triangle : triangles) {
+        count(triangle.a, triangle.b);
+        count(triangle.b, triangle.c);
+        count(triangle.c, triangle.a);
+    }
+    return std::all_of(edges.begin(), edges.end(), [](const auto& edge) { return edge.second == 0; });
 }

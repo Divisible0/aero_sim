@@ -2,9 +2,9 @@
 #include <glm/gtc/type_ptr.hpp>
 
 
-Object::Object(const std::vector<float>& vertices, GLenum m) {
-    mesh = std::make_unique<Mesh>(vertices, m);
-    if (m == GL_TRIANGLES) readTriangles(vertices);
+Object::Object(const std::vector<float>& vertices) {
+    mesh = std::make_unique<Mesh>(vertices);
+    readTriangles(vertices);
 }
 
 void Object::draw(unsigned int shader) {

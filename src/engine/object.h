@@ -9,7 +9,7 @@
 struct Object : Body {
     std::unique_ptr<Mesh> mesh;
 
-    Object(const std::vector<float>& vertices, GLenum m = GL_TRIANGLES);
+    Object(const std::vector<float>& vertices);
 
     void draw(unsigned int shader);
 

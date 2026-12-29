@@ -8,6 +8,7 @@ struct Camera {
     float yaw = 18.0f;
     float pitch = -12.0f;
     float fov = 45.0f;
+    float wholeModel = 1.0f; // distance that shows all of it, the limits follow from it
 
     glm::vec3 position() const;
     glm::mat4 view() const;
