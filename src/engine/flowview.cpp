@@ -50,17 +50,20 @@ void FlowView::drawParticles(const std::vector<Particle>& particles, const Box& 
 }
 
 void FlowView::drawTrails(Trails& trails) {
+    // Only the points that changed are sent to the GPU, the others are already there
+    std::vector<Trails::NewPoint> changed;
+    changed.swap(trails.newPoints);
+
     std::vector<int> first;
     std::vector<int> count;
-    std::vector<Trails::NewPoint> tips;
     for (size_t i = 0; i < trails.trails.size(); i++) {
         const Trail& trail = trails.trails[i];
-        bool faded = !trail.tracing && trail.last.time < trails.time - trailFade;
+        bool faded = trail.tip.time < trails.time - trailFade;
         if (trail.points == 0 || faded) continue;
 
         // The moving end is written behind the stored points
         size_t begin = i * Trails::maxPoints;
-        if (trail.tracing) tips.push_back({begin + trail.points, trail.tip});
+        if (trail.tracing) changed.push_back({begin + trail.points, trail.tip});
         first.push_back(begin);
         count.push_back(trail.points + trail.tracing);
 
@@ -71,17 +74,14 @@ void FlowView::drawTrails(Trails& trails) {
         }
     }
 
-    // Only the points that changed are sent to the GPU, the others are already there
     glBindBuffer(GL_ARRAY_BUFFER, trailVBO);
-    if (!trails.newPoints.empty() || !tips.empty()) {
+    if (!changed.empty()) {
         void* memory = glMapBufferRange(GL_ARRAY_BUFFER, 0,
             trails.trails.size() * Trails::maxPoints * sizeof(TrailPoint), GL_MAP_WRITE_BIT);
         if (memory) {
             TrailPoint* points = static_cast<TrailPoint*>(memory);
-            for (const auto& added : trails.newPoints) points[added.index] = added.point;
-            for (const auto& tip : tips) points[tip.index] = tip.point;
+            for (const auto& added : changed) points[added.index] = added.point;
             glUnmapBuffer(GL_ARRAY_BUFFER);
-            trails.newPoints.clear();
         }
     }
 

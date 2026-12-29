@@ -23,4 +23,6 @@ struct Body {
     void update(float dt);
     glm::mat4 modelMatrix() const;
     Box reach() const;
+    float volume() const;
+    bool isClosed() const;
 };

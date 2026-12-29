@@ -15,14 +15,11 @@ struct Setting {
 
 // Fills the variable of a setting, throws if it needs another kind of value
 static void assign(const ConfigSetting& read, Setting& setting) {
+    const char* kinds[] = {"\"text\"", "a number", "(x, y, z)"}; // same order as in the variant
     std::visit([&](auto* variable) {
         auto value = std::get_if<std::decay_t<decltype(*variable)>>(&read.value);
-        if (value) {
-            *variable = *value;
-            return;
-        }
-        const char* kinds[] = {"\"text\"", "a number", "(x, y, z)"}; // same order as in the variant
-        throw std::runtime_error(read.place + read.name + " has to be " + kinds[setting.variable.index()]);
+        if (!value) throw std::runtime_error(read.place + read.name + " has to be " + kinds[setting.variable.index()]);
+        *variable = *value;
     }, setting.variable);
 }
 

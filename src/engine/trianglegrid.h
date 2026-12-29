@@ -6,9 +6,10 @@
 #include "engine/triangle.h"
 
 struct Hit {
-    bool found = false;
-    float time = 1.0f;
+    float time = 1.0f; // part of the path before the hit
     glm::vec3 normal = glm::vec3(0.0f);
+
+    bool found() const { return time < 1.0f; }
 };
 
 struct TriangleGrid {
@@ -28,6 +29,8 @@ struct TriangleGrid {
 
     Hit findHit(glm::vec3 from, glm::vec3 to) const;
 
-    glm::ivec3 cellAt(glm::vec3 point) const;
-    int cellIndex(int x, int y, int z) const;
+private:
+    // Calls action(cell) for every cell the box touches
+    template <typename Action>
+    void forEachCell(const Box& box, const Action& action) const;
 };

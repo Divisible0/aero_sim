@@ -12,10 +12,10 @@ const bool showParticles = false;
 const float cutoffMargin = 0.15f;
 const float trailLead = 0.06f;
 
-const float trailFade = 1.0f; // seconds
+const float trailFade = 1.0f; // seconds, or the time a particle flies if that is shorter
 const float trailOpacity = 0.8f;
 
-// Colors from standing still to the speed of the undisturbed air
+// Colors from standing still to twice the speed of the undisturbed air, which is in the middle
 const glm::vec3 colormap[] = {
     glm::vec3(0, 72, 255) / 255.0f,
     glm::vec3(0, 200, 255) / 255.0f,

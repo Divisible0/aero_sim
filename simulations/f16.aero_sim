@@ -6,7 +6,7 @@ aero_sim 1
 model {
     file     = "../assets/obj/f16/f16.obj"
     position = (0, 6, 0)
-    rotation = (-24, 0, 0)   # around x, y and z
+    rotation = (-2, 0, 0)   # around x, y and z
     turning  = (0, 0, 0)     # degrees per second
     scale    = 1             # meters per unit of the model file
 }

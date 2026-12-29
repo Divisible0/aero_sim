@@ -14,19 +14,19 @@ struct TrailPoint {
 struct Trail {
     TrailPoint last = {};
     TrailPoint tip = {};
-    glm::vec3 tipVelocity = glm::vec3(0.0f);
     glm::vec3 direction = glm::vec3(0.0f);
     float speedChange = 0.0f;
+    std::vector<TrailPoint> approach; // path since the start of the particle, until it reaches the surface
     int points = 0;
     bool wrapped = false;
     bool tracing = false;
 };
 
-// Calculates the paths of the particles, starting shortly before their first collision.
+// Calculates the paths of the particles, starting shortly before they reach a surface.
 // It only reads the physics and doesn't know how the paths are drawn.
 struct Trails {
-    static const int maxPoints = 128;
-    std::vector<Trail> trails;
+    static const int maxPoints = 64;
+    std::vector<Trail> trails; // two for every particle, so that the last one can fade while the next one is drawn
     float time = 0.0f;
 
     // Points that were added or replaced since they were last taken for drawing
@@ -36,16 +36,18 @@ struct Trails {
     };
     std::vector<NewPoint> newPoints;
 
-    // The lead is the length of a trail before its first collision
+    // The lead is the length of a trail before it reaches a surface
     Trails(const ParticleSystem& physics, float modelSize, float lead);
 
     void follow(const ParticleSystem& physics, float dt); // after every step of the physics
 
 private:
+    std::vector<size_t> current; // trail of each particle
     float lead;
     float maxError;
     float maxSpeedError;
 
+    void restart(size_t particle, const Particle& state);
     void begin(size_t i);
     void moveTo(size_t i, glm::vec3 pos, glm::vec3 velocity);
     void finish(size_t i);

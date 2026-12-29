@@ -1,4 +1,5 @@
 #pragma once
+#include <future>
 #include <memory>
 #include <vector>
 #include <GL/glew.h>
@@ -35,6 +36,8 @@ struct Engine {
     std::unique_ptr<ParticleSystem> particles;
     std::unique_ptr<Trails> trails;
     std::unique_ptr<FlowView> flowView;
+    std::vector<Particle> shownParticles; // from the last finished step
+    std::future<void> step; // calculated in the background, so that the window doesn't have to wait
     unsigned int particleShader;
     unsigned int trailShader;
 
@@ -43,11 +46,9 @@ struct Engine {
 
     void load(const Simulation& simulation); // has to be called before run
 
-    void addObject(std::unique_ptr<Object> object);
-    void removeObject(Object* object);
-
     void run();
     void update(float dt);
+    void finishStep();
     void updateCamera();
     void draw();
     void drawGrid();

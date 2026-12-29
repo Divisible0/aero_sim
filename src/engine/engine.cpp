@@ -3,9 +3,14 @@
 #include "engine/shader.h"
 #include "engine/style.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 #include <glm/gtc/type_ptr.hpp>
+
+// How long a frame waits for the physics, in seconds. If it needs longer, the simulation runs in slow motion.
+static const double longestWait = 0.01;
 
 static std::unique_ptr<Object> createModel(const ModelSettings& settings) {
     auto model = std::make_unique<Object>(loadObject(settings.file));
@@ -13,6 +18,8 @@ static std::unique_ptr<Object> createModel(const ModelSettings& settings) {
     model->rotation = settings.rotation;
     model->turning = settings.turning;
     model->scale = glm::vec3(settings.scale);
+    if (!model->isClosed()) throw std::runtime_error("The surface of the model has a hole, so it has no inside");
+    if (model->volume() <= 0.0f) throw std::runtime_error("The surface of the model is inside out");
     return model;
 }
 
@@ -79,6 +86,7 @@ Engine::Engine() {
 }
 
 Engine::~Engine() {
+    if (step.valid()) step.wait();
     grid.reset();
     flowView.reset();
     objects.clear();
@@ -89,33 +97,28 @@ Engine::~Engine() {
     glfwTerminate(); 
 }
 
-// Replaces the current simulation, which stays if the model can't be loaded
+// Replaces the current simulation, which stays if the model can't be used
 void Engine::load(const Simulation& simulation) {
+    // First the model, then the grid of the air around it, then the air and the particles in this grid
     std::unique_ptr<Object> model = createModel(simulation.model);
-
-    // The model decides where the particles fly and what the camera shows
     Box reach = model->reach();
+    AirGrid airGrid(reach, {model.get()}, simulation.air.velocity);
+    auto newParticles = std::make_unique<ParticleSystem>(simulation.air, simulation.particles, reach, airGrid);
+
+    // Nothing can fail from here on
+    if (step.valid()) step.wait();
+    step = {};
     visible = reach.grown(cutoffMargin * reach.longestSide());
     camera = Camera();
     camera.frame(reach);
 
-    particles = std::make_unique<ParticleSystem>(simulation.air, simulation.particles, reach);
+    particles = std::move(newParticles);
     objects.clear();
-    addObject(std::move(model));
+    objects.push_back(std::move(model));
     trails = std::make_unique<Trails>(*particles, reach.longestSide(), trailLead * reach.longestSide());
     flowView = std::make_unique<FlowView>(*trails);
+    shownParticles = particles->particles;
     unsimulatedTime = 0.0f;
-}
-
-void Engine::addObject(std::unique_ptr<Object> object) {
-    particles->addObject(*object);
-    objects.push_back(std::move(object));
-}
-
-void Engine::removeObject(Object* object) {
-    particles->removeObject(*object);
-    objects.erase(std::remove_if(objects.begin(), objects.end(),
-        [&](const std::unique_ptr<Object>& o) { return o.get() == object; }), objects.end());
 }
 
 void Engine::run() {
@@ -145,15 +148,28 @@ void Engine::run() {
 void Engine::update(float dt) {
     updateCamera();
 
-    unsimulatedTime += dt;
+    // Time that can't be simulated fast enough is left out
+    unsimulatedTime = std::min(unsimulatedTime + dt, 0.1f);
+
+    auto frameEnd = std::chrono::steady_clock::now() + std::chrono::duration<double>(longestWait);
     while (unsimulatedTime >= timeStep) {
-        unsimulatedTime -= timeStep;
-        for (auto& object : objects) {
-            object->update(timeStep);
+        if (!step.valid()) {
+            for (auto& object : objects) {
+                object->update(timeStep);
+            }
+            step = std::async(std::launch::async, [this] { particles->update(timeStep); });
         }
-        particles->update(timeStep);
-        trails->follow(*particles, timeStep);
+        if (step.wait_until(frameEnd) != std::future_status::ready) return;
+        finishStep();
+        unsimulatedTime -= timeStep;
     }
+}
+
+// The trails and the drawing only use the physics between two steps
+void Engine::finishStep() {
+    step.get();
+    trails->follow(*particles, timeStep);
+    shownParticles = particles->particles;
 }
 
 
@@ -207,7 +223,7 @@ void Engine::drawParticles() {
     updateProjection(particleShader);
     glm::mat4 model(1.0f);
     glUniformMatrix4fv(glGetUniformLocation(particleShader, "model"), 1, GL_FALSE, glm::value_ptr(model));
-    flowView->drawParticles(particles->particles, visible);
+    flowView->drawParticles(shownParticles, visible);
 }
 
 void Engine::drawTrails() {
@@ -215,9 +231,9 @@ void Engine::drawTrails() {
     updateProjection(trailShader);
     glUniform3fv(glGetUniformLocation(trailShader, "colormap"), colormapSize, glm::value_ptr(colormap[0]));
     glUniform1i(glGetUniformLocation(trailShader, "colormapSize"), colormapSize);
-    glUniform1f(glGetUniformLocation(trailShader, "maxSpeed"), glm::length(particles->streamVelocity));
+    glUniform1f(glGetUniformLocation(trailShader, "maxSpeed"), 2.0f * glm::length(particles->streamVelocity));
     glUniform1f(glGetUniformLocation(trailShader, "currentTime"), trails->time);
-    glUniform1f(glGetUniformLocation(trailShader, "fadeTime"), trailFade);
+    glUniform1f(glGetUniformLocation(trailShader, "fadeTime"), std::min(trailFade, particles->lifetime));
     glUniform1f(glGetUniformLocation(trailShader, "opacity"), trailOpacity);
     glUniform3fv(glGetUniformLocation(trailShader, "visibleMin"), 1, glm::value_ptr(visible.min));
     glUniform3fv(glGetUniformLocation(trailShader, "visibleMax"), 1, glm::value_ptr(visible.max));

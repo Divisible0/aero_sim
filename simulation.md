@@ -61,15 +61,17 @@ All values are in **meters, seconds and degrees**. The y axis points up and the 
 | `turning` | How fast the rotation changes, in degrees per second | `(0, 0, 0)` |
 | `scale` | Meters per unit of the model file, `0.001` for a model in millimeters | `1` |
 
-The model has to consist of triangles with normals. Its colors come from the `.mtl` file.
+The surface of the model has to be closed. Its colors come from the `.mtl` file.
 
 ### `air`
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `velocity` | Speed and direction of the air, in m/s | required |
+| `velocity` | Speed and direction of the undisturbed air, in m/s | required |
 | `acceleration` | Additional acceleration of the particles, in m/s² | `(0, 0, 0)` |
 | `pull` | How quickly particles follow the air, per second | `1` |
+
+How the air flows around the model is calculated from `velocity`. This takes more time than a computer has for a live picture, so the simulation runs in slow motion. Fast air and small models take the longest.
 
 After a collision, a particle takes about `speed / pull` meters to follow the air again. One sixth of the model length works well: for the 15 m long F-16 at 30 m/s, that is `30 / 2.5 = 12`. With a much smaller value, particles bounce off and fly away in straight lines.
 
