@@ -59,6 +59,7 @@ private:
     PressureSolver solver;
     std::vector<glm::mat3> slopes; // how the velocity changes along each axis
     std::vector<glm::vec3> change; // of the velocity in a step, without the pressure
+    std::vector<float> share; // of its change that a cell can take in a step
     std::vector<float> surplus, allowed;
     float fastestSquared = 0.0f; // speed of the wind or of a surface so far, sets the allowed error
 
@@ -66,7 +67,10 @@ private:
     void copyPressure(const AirFlow& before);
     void copyLayers(const AirFlow& before);
     float flowBefore(const AirFlow& before, int face) const;
+    float airThrough(int cell) const;
     float crossings() const;
+    void findShares(float dt);
+    void takeShares(float dt);
     void carry(float dt);
     glm::vec3 gainThroughSides(int cell, float dt) const;
     void rubAtWalls(float dt);

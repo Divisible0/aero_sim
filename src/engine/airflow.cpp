@@ -4,7 +4,7 @@
 #include <cmath>
 #include "engine/parallel.h"
 
-static const float courant = 0.8f; // largest part of its volume that flows through a cell in one step
+static const float courant = 0.8f; // largest part of its volume that flows through a cell in one step, set by the full cubes
 static const int maxSteps = 1000;
 static const int startRounds = 5;
 static const float imbalance = 0.001f; // of the pressure in a cell, as part of the pressure of the wind
@@ -65,6 +65,7 @@ void AirFlow::readGrid(const SurfaceVelocity& surfaceVelocity) {
 
     fastestSquared = std::max(fastestSquared, glm::dot(grid.wind, grid.wind));
     for (const Surface& surface : surfaces) fastestSquared = std::max(fastestSquared, glm::dot(surface.velocity, surface.velocity));
+    share.assign(count, 1.0f); // stays 1 for the air outside
     allowed.resize(count);
     for (size_t i = 0; i < count; i++) allowed[i] = imbalance * fastestSquared * std::cbrt(grid.cells[i].volume);
 }
@@ -123,20 +124,42 @@ void AirFlow::update(float dt) {
     for (int i = 0; i < maxSteps && left > 0.0f; i++) {
         int steps = std::min(1 + int(crossings() * left / courant), maxSteps); // again every time, the air can get faster
         float step = left / steps;
+        findShares(step);
         carry(step);
         rubAtWalls(step);
+        takeShares(step);
         balance(step);
         left = steps > 1 ? left - step : 0.0f;
     }
 }
 
-// How often the air in a cell is replaced per second, at most
+// How often the air in a cell is replaced per second, at most. It sets the number of steps. Bending leaves some cells with
+// little volume, they would make the steps very short. So every cell counts with at least its full cube.
 float AirFlow::crossings() const {
     return largestOf(grid.outside(), [&](int i) {
-        float sum = 0.0f;
-        for (int s = grid.firstSide[i]; s < grid.firstSide[i + 1]; s++) sum += std::abs(flow[grid.sides[s].face]);
-        return sum / 2.0f / grid.cells[i].volume;
+        float length = grid.cubeOf(i).size * grid.cellSize;
+        return airThrough(i) / std::max(grid.cells[i].volume, length * length * length);
     });
+}
+
+// Air that flows through a cell per second: half of what goes through its sides, because it comes in and leaves
+float AirFlow::airThrough(int cell) const {
+    float sum = 0.0f;
+    for (int s = grid.firstSide[cell]; s < grid.firstSide[cell + 1]; s++) sum += std::abs(flow[grid.sides[s].face]);
+    return sum / 2.0f;
+}
+
+// A small cell can get more air in a step than it has room for. Then it takes only this part of its change.
+void AirFlow::findShares(float dt) {
+    forEach(grid.outside(), [&](int i) {
+        share[i] = std::min(1.0f, courant * grid.cells[i].volume / std::max(airThrough(i) * dt, 1e-20f));
+    });
+}
+
+// The rest of the change is what the pressure held against in the last step. So once the flow has settled, where the change
+// and the pull of the pressure are equal, the shares don't change the result.
+void AirFlow::takeShares(float dt) {
+    forEach(grid.outside(), [&](int i) { change[i] = share[i] * change[i] + (1.0f - share[i]) * pull[i] * dt; });
 }
 
 // First part of the equation: what the air that flows through the sides brings along
@@ -153,6 +176,7 @@ void AirFlow::carry(float dt) {
 
 // The air brings the speed it has at the side in the middle of the step, seen from the cell it comes from (second order).
 // Seen from there, it can't be more than halfway to the speed of the next cell, otherwise the air would gain energy on the way.
+// In a cell that takes only a share of its change, the step is shorter by the same part.
 glm::vec3 AirFlow::gainThroughSides(int cell, float dt) const {
     glm::vec3 gain(0.0f);
     for (int s = grid.firstSide[cell]; s < grid.firstSide[cell + 1]; s++) {
@@ -162,7 +186,7 @@ glm::vec3 AirFlow::gainThroughSides(int cell, float dt) const {
         int from = isUpwards ? face.lower : face.upper;
         glm::vec3 apart = velocity[isUpwards ? face.upper : face.lower] - velocity[from];
         glm::vec3 toFace = isUpwards ? face.fromLower : face.fromUpper;
-        glm::vec3 ahead = slopes[from] * (toFace - velocity[from] * dt / 2.0f) - pull[from] * dt / 2.0f;
+        glm::vec3 ahead = slopes[from] * (toFace - velocity[from] * share[from] * dt / 2.0f) - pull[from] * share[from] * dt / 2.0f;
         float over = glm::dot(ahead, apart) - glm::dot(apart, apart) / 2.0f;
         if (over > 0.0f) ahead -= apart * over / std::max(glm::dot(apart, apart), 1e-20f);
         glm::vec3 speed = velocity[from] + ahead;
